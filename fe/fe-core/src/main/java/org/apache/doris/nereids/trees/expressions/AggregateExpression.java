@@ -70,7 +70,7 @@ public class AggregateExpression extends Expression implements UnaryExpression {
 
     @Override
     public DataType getDataType() {
-        if (aggregateParam.aggMode.productAggregateBuffer) {
+        if (aggregateParam.aggMode.productAggregateBuffer && !aggregateParam.producesAggState) {
             // buffer type
             return VarcharType.SYSTEM_DEFAULT;
         } else {

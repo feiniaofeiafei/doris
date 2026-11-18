@@ -38,6 +38,7 @@ import org.apache.doris.nereids.trees.plans.logical.LogicalJoin;
 import org.apache.doris.nereids.trees.plans.logical.LogicalLimit;
 import org.apache.doris.nereids.trees.plans.logical.LogicalOlapScan;
 import org.apache.doris.nereids.trees.plans.logical.LogicalOneRowRelation;
+import org.apache.doris.nereids.trees.plans.logical.LogicalPartialAggregate;
 import org.apache.doris.nereids.trees.plans.logical.LogicalPartitionTopN;
 import org.apache.doris.nereids.trees.plans.logical.LogicalProject;
 import org.apache.doris.nereids.trees.plans.logical.LogicalRelation;
@@ -145,6 +146,18 @@ public class StatsDerive extends PlanVisitor<Statistics, StatsDerive.DeriveConte
         if (stats == null || deepDerive) {
             Statistics childStats = aggregate.child().accept(this, context);
             stats = context.calculator.computeAggregate(aggregate, childStats);
+            aggregate.setStatistics(stats);
+        }
+        return stats;
+    }
+
+    @Override
+    public Statistics visitLogicalPartialAggregate(LogicalPartialAggregate<? extends Plan> aggregate,
+            DeriveContext context) {
+        Statistics stats = aggregate.getStats();
+        if (stats == null || deepDerive) {
+            Statistics childStats = aggregate.child().accept(this, context);
+            stats = context.calculator.computePartialAggregate(aggregate.getOutput(), childStats);
             aggregate.setStatistics(stats);
         }
         return stats;

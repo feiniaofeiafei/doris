@@ -184,6 +184,14 @@ public class ChildOutputPropertyDeriver extends PlanVisitor<PhysicalProperties, 
             PhysicalHashAggregate<? extends Plan> agg, PlanContext context) {
         Preconditions.checkState(childrenOutputProperties.size() == 1);
         PhysicalProperties childOutputProperty = childrenOutputProperties.get(0);
+        if (agg.getAggregateParam().producesAggState
+                && childOutputProperty.getDistributionSpec() instanceof DistributionSpecHash) {
+            DistributionSpecHash hash = (DistributionSpecHash) childOutputProperty.getDistributionSpec();
+            if (!agg.getOutputExprIds().containsAll(hash.getOrderedShuffledColumns())) {
+                return hash.getShuffleType() == ShuffleType.NATURAL
+                        ? new PhysicalProperties(DistributionSpecStorageAny.INSTANCE) : PhysicalProperties.ANY;
+            }
+        }
         switch (agg.getAggPhase()) {
             case LOCAL:
             case GLOBAL:

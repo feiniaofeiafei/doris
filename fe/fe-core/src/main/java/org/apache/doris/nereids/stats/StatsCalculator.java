@@ -88,6 +88,7 @@ import org.apache.doris.nereids.trees.plans.logical.LogicalOdbcScan;
 import org.apache.doris.nereids.trees.plans.logical.LogicalOlapScan;
 import org.apache.doris.nereids.trees.plans.logical.LogicalOlapTableStreamScan;
 import org.apache.doris.nereids.trees.plans.logical.LogicalOneRowRelation;
+import org.apache.doris.nereids.trees.plans.logical.LogicalPartialAggregate;
 import org.apache.doris.nereids.trees.plans.logical.LogicalPartitionTopN;
 import org.apache.doris.nereids.trees.plans.logical.LogicalProject;
 import org.apache.doris.nereids.trees.plans.logical.LogicalRecursiveUnion;
@@ -372,6 +373,11 @@ public class StatsCalculator extends DefaultPlanVisitor<Statistics, Void> {
     @Override
     public Statistics visitLogicalAggregate(LogicalAggregate<? extends Plan> aggregate, Void context) {
         return computeAggregate(aggregate, groupExpression.childStatistics(0));
+    }
+
+    @Override
+    public Statistics visitLogicalPartialAggregate(LogicalPartialAggregate<? extends Plan> aggregate, Void context) {
+        return computePartialAggregate(aggregate.getOutput(), groupExpression.childStatistics(0));
     }
 
     @Override
@@ -1143,7 +1149,9 @@ public class StatsCalculator extends DefaultPlanVisitor<Statistics, Void> {
 
     @Override
     public Statistics visitPhysicalHashAggregate(PhysicalHashAggregate<? extends Plan> agg, Void context) {
-        return computeAggregate(agg, groupExpression.childStatistics(0));
+        Statistics childStats = groupExpression.childStatistics(0);
+        return agg.getAggregateParam().producesAggState
+                ? computePartialAggregate(agg.getOutput(), childStats) : computeAggregate(agg, childStats);
     }
 
     @Override
@@ -1620,6 +1628,15 @@ public class StatsCalculator extends DefaultPlanVisitor<Statistics, Void> {
                     return Pair.of(kv.getKey(), columnStatisticBuilder.build());
                 }).collect(Collectors.toMap(Pair::key, Pair::value, (item1, item2) -> item1));
         return new Statistics(rowCount < 0 ? rowCount : rowCount * groupingSetNum, 1, columnStatisticMap);
+    }
+
+    /** Estimate the upper bound since local instances and passthrough can emit duplicate keys. */
+    public Statistics computePartialAggregate(List<Slot> outputs, Statistics childStats) {
+        Map<Expression, ColumnStatistic> outputStats = new LinkedHashMap<>();
+        for (Slot output : outputs) {
+            outputStats.put(output, childStats.columnStatistics().getOrDefault(output, ColumnStatistic.UNKNOWN));
+        }
+        return new Statistics(childStats.getRowCount(), childStats.getWidthInJoinCluster(), outputStats);
     }
 
     /**

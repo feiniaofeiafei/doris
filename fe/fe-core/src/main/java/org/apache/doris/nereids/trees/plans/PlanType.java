@@ -70,6 +70,7 @@ public enum PlanType {
 
     // logical others
     LOGICAL_AGGREGATE,
+    LOGICAL_PARTIAL_AGGREGATE,
     LOGICAL_APPLY,
     LOGICAL_ASSERT_NUM_ROWS,
     LOGICAL_CHECK_POLICY,

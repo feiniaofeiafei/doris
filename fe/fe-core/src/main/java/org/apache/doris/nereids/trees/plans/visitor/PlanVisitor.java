@@ -38,6 +38,7 @@ import org.apache.doris.nereids.trees.plans.logical.LogicalIntersect;
 import org.apache.doris.nereids.trees.plans.logical.LogicalJoin;
 import org.apache.doris.nereids.trees.plans.logical.LogicalLimit;
 import org.apache.doris.nereids.trees.plans.logical.LogicalLoadProject;
+import org.apache.doris.nereids.trees.plans.logical.LogicalPartialAggregate;
 import org.apache.doris.nereids.trees.plans.logical.LogicalPartitionTopN;
 import org.apache.doris.nereids.trees.plans.logical.LogicalPostProject;
 import org.apache.doris.nereids.trees.plans.logical.LogicalPreAggOnHint;
@@ -153,6 +154,10 @@ public abstract class PlanVisitor<R, C> implements CommandVisitor<R, C>, Relatio
     }
 
     public R visitLogicalAggregate(LogicalAggregate<? extends Plan> aggregate, C context) {
+        return visit(aggregate, context);
+    }
+
+    public R visitLogicalPartialAggregate(LogicalPartialAggregate<? extends Plan> aggregate, C context) {
         return visit(aggregate, context);
     }
 

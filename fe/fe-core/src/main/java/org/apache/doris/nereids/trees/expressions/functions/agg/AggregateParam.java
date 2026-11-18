@@ -27,12 +27,16 @@ public class AggregateParam {
 
     public static AggregateParam LOCAL_RESULT = new AggregateParam(AggPhase.LOCAL, AggMode.INPUT_TO_RESULT);
     public static AggregateParam LOCAL_BUFFER = new AggregateParam(AggPhase.LOCAL, AggMode.INPUT_TO_BUFFER);
+    public static final AggregateParam LOCAL_STATE =
+            new AggregateParam(AggPhase.LOCAL, AggMode.INPUT_TO_BUFFER, false, true);
     public static AggregateParam GLOBAL_RESULT = new AggregateParam(AggPhase.GLOBAL, AggMode.INPUT_TO_RESULT);
 
     public final AggPhase aggPhase;
     public final AggMode aggMode;
     // TODO: this is a short-term plan to process count(distinct a, b) correctly
     public final boolean canBeBanned;
+    // A typed state can be consumed independently by a state combinator above another operator.
+    public final boolean producesAggState;
 
     /** AggregateParam */
     public AggregateParam(AggPhase aggPhase, AggMode aggMode) {
@@ -41,9 +45,14 @@ public class AggregateParam {
 
     /** AggregateParam */
     public AggregateParam(AggPhase aggPhase, AggMode aggMode, boolean canBeBanned) {
+        this(aggPhase, aggMode, canBeBanned, false);
+    }
+
+    private AggregateParam(AggPhase aggPhase, AggMode aggMode, boolean canBeBanned, boolean producesAggState) {
         this.aggMode = Objects.requireNonNull(aggMode, "aggMode cannot be null");
         this.aggPhase = Objects.requireNonNull(aggPhase, "aggPhase cannot be null");
         this.canBeBanned = canBeBanned;
+        this.producesAggState = producesAggState;
     }
 
     @Override
@@ -55,13 +64,12 @@ public class AggregateParam {
             return false;
         }
         AggregateParam that = (AggregateParam) o;
-        return Objects.equals(aggPhase, that.aggPhase)
-                && Objects.equals(aggMode, that.aggMode);
+        return aggPhase == that.aggPhase && aggMode == that.aggMode && producesAggState == that.producesAggState;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(aggPhase, aggMode);
+        return producesAggState ? Objects.hash(aggPhase, aggMode, true) : Objects.hash(aggPhase, aggMode);
     }
 
     @Override

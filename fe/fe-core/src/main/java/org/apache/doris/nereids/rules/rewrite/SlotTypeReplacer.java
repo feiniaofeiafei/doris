@@ -48,6 +48,7 @@ import org.apache.doris.nereids.trees.plans.logical.LogicalIntersect;
 import org.apache.doris.nereids.trees.plans.logical.LogicalJoin;
 import org.apache.doris.nereids.trees.plans.logical.LogicalOlapScan;
 import org.apache.doris.nereids.trees.plans.logical.LogicalOneRowRelation;
+import org.apache.doris.nereids.trees.plans.logical.LogicalPartialAggregate;
 import org.apache.doris.nereids.trees.plans.logical.LogicalPartitionTopN;
 import org.apache.doris.nereids.trees.plans.logical.LogicalProject;
 import org.apache.doris.nereids.trees.plans.logical.LogicalRepeat;
@@ -332,6 +333,18 @@ public class SlotTypeReplacer extends DefaultPlanRewriter<Void> {
 
         if (replacedGroupBy.first || replacedOutput.first) {
             return aggregate.withGroupByAndOutput(replacedGroupBy.second, replacedOutput.second);
+        }
+        return aggregate;
+    }
+
+    @Override
+    public Plan visitLogicalPartialAggregate(LogicalPartialAggregate<? extends Plan> aggregate, Void context) {
+        aggregate = visitChildren(this, aggregate, context);
+        Pair<Boolean, List<Expression>> groupBy = replaceExpressions(aggregate.getGroupByExpressions(), false, false);
+        Pair<Boolean, List<NamedExpression>> outputs = replaceExpressions(
+                aggregate.getOutputExpressions(), true, false);
+        if (groupBy.first || outputs.first) {
+            return aggregate.withGroupByAndOutput(groupBy.second, outputs.second);
         }
         return aggregate;
     }

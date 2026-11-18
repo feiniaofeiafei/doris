@@ -387,6 +387,10 @@ public class PhysicalHashAggregate<CHILD_TYPE extends Plan> extends PhysicalUnar
 
     @Override
     public void computeUnique(DataTrait.Builder builder) {
+        if (aggregateParam.producesAggState) {
+            // Streaming partial aggregation can emit multiple states for one key.
+            return;
+        }
         DataTrait childFd = child(0).getLogicalProperties().getTrait();
 
         if (groupByExpressions.stream().anyMatch(Expression::containsVolatileExpression)) {
@@ -424,6 +428,10 @@ public class PhysicalHashAggregate<CHILD_TYPE extends Plan> extends PhysicalUnar
 
     @Override
     public void computeUniform(DataTrait.Builder builder) {
+        if (aggregateParam.producesAggState) {
+            // Streaming partial aggregation can emit multiple states for one key.
+            return;
+        }
         // always propagate uniform
         DataTrait childFd = child(0).getLogicalProperties().getTrait();
         builder.addUniformSlot(childFd);

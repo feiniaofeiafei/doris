@@ -48,6 +48,7 @@ import org.apache.doris.nereids.trees.plans.logical.LogicalJoin;
 import org.apache.doris.nereids.trees.plans.logical.LogicalLimit;
 import org.apache.doris.nereids.trees.plans.logical.LogicalOlapScan;
 import org.apache.doris.nereids.trees.plans.logical.LogicalOneRowRelation;
+import org.apache.doris.nereids.trees.plans.logical.LogicalPartialAggregate;
 import org.apache.doris.nereids.trees.plans.logical.LogicalPartitionTopN;
 import org.apache.doris.nereids.trees.plans.logical.LogicalPlan;
 import org.apache.doris.nereids.trees.plans.logical.LogicalProject;
@@ -243,6 +244,19 @@ public class LogicalPlanDeepCopier extends DefaultPlanRewriter<DeepCopierContext
                 groupByExpressions, outputExpressions, optionalPartitionExpressions, child, childRepeat)
                 : aggregate.withChildGroupByAndOutputAndPartitionExpr(groupByExpressions, outputExpressions,
                         optionalPartitionExpressions, child);
+    }
+
+    @Override
+    public Plan visitLogicalPartialAggregate(LogicalPartialAggregate<? extends Plan> aggregate,
+            DeepCopierContext context) {
+        Plan child = aggregate.child().accept(this, context);
+        List<Expression> groupBy = aggregate.getGroupByExpressions().stream()
+                .map(key -> ExpressionDeepCopier.INSTANCE.deepCopy(key, context))
+                .collect(ImmutableList.toImmutableList());
+        List<NamedExpression> outputs = aggregate.getOutputExpressions().stream()
+                .map(output -> (NamedExpression) ExpressionDeepCopier.INSTANCE.deepCopy(output, context))
+                .collect(ImmutableList.toImmutableList());
+        return new LogicalPartialAggregate<>(groupBy, outputs, child);
     }
 
     @Override

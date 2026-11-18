@@ -1269,6 +1269,10 @@ public class PhysicalPlanTranslator extends DefaultPlanVisitor<PlanFragment, Pla
         if (isPartial || aggregate.getAggregateParam().aggPhase.isLocal()) {
             aggregationNode.unsetNeedsFinalize();
         }
+        // An aggregate state can feed a join directly, with no PhysicalDistribute above the aggregate.
+        if (aggregate.getAggregateParam().producesAggState) {
+            aggregationNode.setUseStreamingPreagg(aggregate.isMaybeUsingStream());
+        }
 
         // in pipeline engine, we use parallel scan by default, but it broke the rule of data distribution
         // so, if we do final phase or merge without exchange.

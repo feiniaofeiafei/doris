@@ -36,6 +36,7 @@ import org.apache.doris.nereids.trees.plans.logical.LogicalCatalogRelation;
 import org.apache.doris.nereids.trees.plans.logical.LogicalFilter;
 import org.apache.doris.nereids.trees.plans.logical.LogicalGenerate;
 import org.apache.doris.nereids.trees.plans.logical.LogicalJoin;
+import org.apache.doris.nereids.trees.plans.logical.LogicalPartialAggregate;
 import org.apache.doris.nereids.trees.plans.logical.LogicalPartitionTopN;
 import org.apache.doris.nereids.trees.plans.logical.LogicalPlan;
 import org.apache.doris.nereids.trees.plans.logical.LogicalProject;
@@ -139,6 +140,23 @@ public class AdjustNullable extends DefaultPlanRewriter<Map<ExprId, Slot>> imple
                 newGroupBy.orElse(newGroupBy.orElse(aggregate.getGroupByExpressions())),
                 newOutputs.orElse(newOutputs.orElse(aggregate.getOutputs()))
         );
+    }
+
+    @Override
+    public Plan visitLogicalPartialAggregate(LogicalPartialAggregate<? extends Plan> aggregate,
+            Map<ExprId, Slot> replaceMap) {
+        aggregate = (LogicalPartialAggregate<? extends Plan>) super.visit(aggregate, replaceMap);
+        Optional<List<NamedExpression>> newOutputs = updateExpressions(aggregate.getOutputExpressions(),
+                replaceMap, true);
+        Optional<List<Expression>> newGroupBy = updateExpressions(aggregate.getGroupByExpressions(), replaceMap, true);
+        List<NamedExpression> outputs = newOutputs.orElse(aggregate.getOutputExpressions());
+        for (NamedExpression output : outputs) {
+            replaceMap.put(output.getExprId(), output.toSlot());
+        }
+        if (newOutputs.isPresent() || newGroupBy.isPresent()) {
+            return aggregate.withGroupByAndOutput(newGroupBy.orElse(aggregate.getGroupByExpressions()), outputs);
+        }
+        return aggregate;
     }
 
     @Override
