@@ -41,6 +41,7 @@ import org.apache.doris.nereids.trees.plans.logical.LogicalAggregate;
 import org.apache.doris.nereids.trees.plans.logical.LogicalFilter;
 import org.apache.doris.nereids.trees.plans.logical.LogicalJoin;
 import org.apache.doris.nereids.trees.plans.logical.LogicalOlapScan;
+import org.apache.doris.nereids.trees.plans.logical.LogicalPartialAggregate;
 import org.apache.doris.nereids.trees.plans.logical.LogicalRepeat;
 import org.apache.doris.nereids.trees.plans.logical.LogicalSort;
 import org.apache.doris.nereids.trees.plans.logical.LogicalTVFRelation;
@@ -73,7 +74,7 @@ public class CheckAfterRewrite extends OneAnalysisRuleFactory {
 
     private void checkUnexpectedExpression(Plan plan) {
         boolean isGenerate = plan instanceof Generate;
-        boolean isAgg = plan instanceof LogicalAggregate;
+        boolean isAgg = plan instanceof LogicalAggregate || plan instanceof LogicalPartialAggregate;
         boolean isRepeat = plan instanceof LogicalRepeat;
         boolean isWindow = plan instanceof LogicalWindow;
         boolean notAggAndWindow = !isAgg && !isWindow;

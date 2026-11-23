@@ -2588,6 +2588,10 @@ public class SessionVariable implements Serializable, Writable {
     )
     private int eagerAggregationMode = 0;
 
+    @VarAttrDef.VarAttr(name = "enable_experimental_partial_agg", needForward = true,
+            description = "Force standalone partial aggregation for the experimental two-join SUM rewrite.")
+    public boolean enableExperimentalPartialAgg = false;
+
     @VarAttrDef.VarAttr(name = "force_eager_agg_hint", needForward = true, setter = "setForceEagerAggHint",
             description = "Test/debug hint for eager aggregation push-down. "
                     + "Format: `<func>:<qualifier.column | *>=<push|nopush>`, "

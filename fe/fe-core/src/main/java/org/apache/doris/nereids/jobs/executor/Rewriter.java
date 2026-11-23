@@ -173,6 +173,7 @@ import org.apache.doris.nereids.rules.rewrite.VariantSubPathPruning;
 import org.apache.doris.nereids.rules.rewrite.batch.ApplyToJoin;
 import org.apache.doris.nereids.rules.rewrite.batch.CorrelateApplyToUnCorrelateApply;
 import org.apache.doris.nereids.rules.rewrite.batch.EliminateUselessPlanUnderApply;
+import org.apache.doris.nereids.rules.rewrite.eageraggregation.ExperimentalPartialAggRewrite;
 import org.apache.doris.nereids.rules.rewrite.eageraggregation.PushDownAggregation;
 import org.apache.doris.nereids.rules.rewrite.eageraggregation.ReorderJoinBeforeEagerAgg;
 import org.apache.doris.nereids.trees.plans.algebra.SetOperation;
@@ -687,6 +688,12 @@ public class Rewriter extends AbstractBatchJobExecutor {
                 topic("Reorder join before eager aggregation",
                         cascadesContext -> cascadesContext.rewritePlanContainsTypes(LogicalJoin.class),
                         custom(RuleType.REORDER_JOIN_BEFORE_EAGER_AGG, ReorderJoinBeforeEagerAgg::new)
+                ),
+                topic("Experimental partial aggregation",
+                        context -> context.getConnectContext().getSessionVariable().enableExperimentalPartialAgg
+                                && context.rewritePlanContainsTypes(LogicalAggregate.class)
+                                && context.rewritePlanContainsTypes(LogicalJoin.class),
+                        custom(RuleType.EXPERIMENTAL_PARTIAL_AGG, ExperimentalPartialAggRewrite::new)
                 ),
                 topic("Eager aggregation",
                         cascadesContext -> cascadesContext.rewritePlanContainsTypes(LogicalAggregate.class)
