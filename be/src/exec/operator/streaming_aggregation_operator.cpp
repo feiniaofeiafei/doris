@@ -457,7 +457,8 @@ Status StreamingAggLocalState::_pre_agg_with_serialized_key(doris::Block* in_blo
             for (int i = 0; i != _aggregate_evaluators.size(); ++i) {
                 SCOPED_TIMER(_insert_values_to_column_timer);
                 RETURN_IF_ERROR(_aggregate_evaluators[i]->streaming_agg_serialize_to_column(
-                        in_block, columns[i + key_size], rows, pass_through_arena));
+                        in_block, columns[i + key_size], rows, pass_through_arena,
+                        p._output_agg_state));
             }
             for (int i = 0; i < key_size; ++i) {
                 columns[i]->insert_range_from(*key_columns[i], 0, rows);
@@ -468,15 +469,15 @@ Status StreamingAggLocalState::_pre_agg_with_serialized_key(doris::Block* in_blo
         std::vector<DataTypePtr> data_types;
         MutableColumns value_columns;
         for (int i = 0; i < _aggregate_evaluators.size(); ++i) {
-            auto data_type = _aggregate_evaluators[i]->get_serialized_type();
-            value_columns.emplace_back(_aggregate_evaluators[i]->create_serialize_column());
-            data_types.emplace_back(data_type);
+            auto type = _agg_output_type(i);
+            value_columns.emplace_back(_create_agg_output_column(i, type));
+            data_types.emplace_back(std::move(type));
         }
 
         for (int i = 0; i != _aggregate_evaluators.size(); ++i) {
             SCOPED_TIMER(_insert_values_to_column_timer);
             RETURN_IF_ERROR(_aggregate_evaluators[i]->streaming_agg_serialize_to_column(
-                    in_block, value_columns[i], rows, pass_through_arena));
+                    in_block, value_columns[i], rows, pass_through_arena, p._output_agg_state));
         }
 
         ColumnsWithTypeAndName columns_with_schema;
@@ -532,6 +533,20 @@ Status StreamingAggLocalState::_create_agg_status(AggregateDataPtr data) {
         }
     }
     return Status::OK();
+}
+
+DataTypePtr StreamingAggLocalState::_agg_output_type(size_t index) const {
+    const auto* evaluator = _aggregate_evaluators[index];
+    return _parent->cast<StreamingAggOperatorX>()._output_agg_state
+                   ? evaluator->get_return_type()
+                   : evaluator->get_serialized_type();
+}
+
+MutableColumnPtr StreamingAggLocalState::_create_agg_output_column(size_t index,
+                                                                   const DataTypePtr& type) const {
+    return _parent->cast<StreamingAggOperatorX>()._output_agg_state
+                   ? type->create_column()
+                   : _aggregate_evaluators[index]->create_serialize_column();
 }
 
 Status StreamingAggLocalState::_get_results_with_serialized_key(RuntimeState* state, Block* block,
@@ -670,18 +685,24 @@ Status StreamingAggLocalState::_get_results_with_serialized_key(RuntimeState* st
                           {
                               SCOPED_TIMER(_insert_values_to_column_timer);
                               for (size_t i = 0; i < _aggregate_evaluators.size(); ++i) {
-                                  value_data_types[i] =
-                                          _aggregate_evaluators[i]->get_serialized_type();
+                                  value_data_types[i] = _agg_output_type(i);
                                   if (mem_reuse) {
                                       value_columns[i] = IColumn::mutate(std::move(
                                               block->get_by_position(i + key_size).column));
                                   } else {
                                       value_columns[i] =
-                                              _aggregate_evaluators[i]->create_serialize_column();
+                                              _create_agg_output_column(i, value_data_types[i]);
                                   }
-                                  _aggregate_evaluators[i]->serialize_to_column(
-                                          _values, p._offsets_of_aggregate_states[i],
-                                          value_columns[i], num_rows);
+                                  const auto offset = p._offsets_of_aggregate_states[i];
+                                  if (p._output_agg_state) {
+                                      // Standalone partial aggregation exposes the function's
+                                      // AGG_STATE result, e.g. SUM's native state column.
+                                      _aggregate_evaluators[i]->insert_result_info_vec(
+                                              _values, offset, value_columns[i].get(), num_rows);
+                                  } else {
+                                      _aggregate_evaluators[i]->serialize_to_column(
+                                              _values, offset, value_columns[i], num_rows);
+                                  }
                               }
                           }
                       }},
@@ -1105,6 +1126,8 @@ StreamingAggOperatorX::StreamingAggOperatorX(ObjectPool* pool, int operator_id,
           _intermediate_tuple_id(tnode.agg_node.intermediate_tuple_id),
           _output_tuple_id(tnode.agg_node.output_tuple_id),
           _needs_finalize(tnode.agg_node.need_finalize),
+          _output_agg_state(tnode.agg_node.__isset.output_agg_state &&
+                            tnode.agg_node.output_agg_state),
           _is_first_phase(tnode.agg_node.__isset.is_first_phase && tnode.agg_node.is_first_phase),
           _agg_fn_output_row_descriptor(descs, tnode.row_tuples) {}
 
@@ -1240,6 +1263,15 @@ Status StreamingAggOperatorX::_init_aggregate_evaluators(RuntimeState* state) {
                 state, _child->operator_row_desc_after_projection(), intermediate_slot_desc,
                 output_slot_desc));
         _aggregate_evaluators[i]->set_version(state->be_exec_version());
+        if (_output_agg_state) {
+            const auto result_type = _aggregate_evaluators[i]->get_return_type();
+            if (result_type->get_primitive_type() != TYPE_AGG_STATE ||
+                !result_type->equals(*output_slot_desc->type())) {
+                return Status::InvalidArgument(
+                        "Streaming AGG_STATE output has incompatible slot {}",
+                        output_slot_desc->col_name());
+            }
+        }
     }
     for (int i = 0; i < _aggregate_evaluators.size(); ++i) {
         RETURN_IF_ERROR(_aggregate_evaluators[i]->open(state));

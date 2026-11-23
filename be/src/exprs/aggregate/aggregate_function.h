@@ -292,6 +292,12 @@ public:
     virtual void streaming_agg_serialize_to_column(const IColumn** columns, MutableColumnPtr& dst,
                                                    const size_t num_rows, Arena&) const = 0;
 
+    // Emit one SQL AGG_STATE value per input row for standalone streaming aggregation.
+    virtual void streaming_agg_to_state_column(const IColumn** columns, MutableColumnPtr& dst,
+                                               size_t num_rows, Arena& arena) const {
+        streaming_agg_serialize_to_column(columns, dst, num_rows, arena);
+    }
+
     virtual void check_input_columns_type(const IColumn** columns) const {
         check_columns_type(argument_types, columns);
     }

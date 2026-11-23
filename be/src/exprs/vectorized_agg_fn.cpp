@@ -358,10 +358,15 @@ Status AggFnEvaluator::execute_batch_add_selected(Block* block, size_t offset,
 }
 
 Status AggFnEvaluator::streaming_agg_serialize_to_column(Block* block, MutableColumnPtr& dst,
-                                                         const size_t num_rows, Arena& arena) {
+                                                         const size_t num_rows, Arena& arena,
+                                                         bool output_agg_state) {
     RETURN_IF_ERROR(_calc_argument_columns(block));
     _function->check_input_columns_type(_agg_columns.data());
-    _function->streaming_agg_serialize_to_column(_agg_columns.data(), dst, num_rows, arena);
+    if (output_agg_state) {
+        _function->streaming_agg_to_state_column(_agg_columns.data(), dst, num_rows, arena);
+    } else {
+        _function->streaming_agg_serialize_to_column(_agg_columns.data(), dst, num_rows, arena);
+    }
     return Status::OK();
 }
 

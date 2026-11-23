@@ -98,6 +98,12 @@ public:
         _function->serialize_without_key_to_column(place, to);
     }
 
+    void streaming_agg_to_state_column(const IColumn** columns, MutableColumnPtr& dst,
+                                       size_t num_rows, Arena&) const override {
+        // Each input row already holds a complete state in the nested function's column format.
+        dst->insert_range_from(*columns[0], 0, num_rows);
+    }
+
     void destroy(AggregateDataPtr __restrict place) const noexcept override {
         _function->destroy(place);
     }

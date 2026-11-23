@@ -24,6 +24,7 @@ import org.apache.doris.nereids.trees.expressions.Expression;
 import org.apache.doris.nereids.trees.expressions.NamedExpression;
 import org.apache.doris.nereids.trees.expressions.Slot;
 import org.apache.doris.nereids.trees.expressions.functions.combinator.CombineCombinator;
+import org.apache.doris.nereids.trees.expressions.functions.combinator.UnionCombinator;
 import org.apache.doris.nereids.trees.plans.AbstractPlan;
 import org.apache.doris.nereids.trees.plans.BlockFuncDepsPropagation;
 import org.apache.doris.nereids.trees.plans.Plan;
@@ -65,8 +66,9 @@ public class LogicalPartialAggregate<CHILD_TYPE extends Plan> extends LogicalUna
                         "Partial aggregation can only pass through grouping keys");
             } else {
                 Preconditions.checkArgument(output instanceof Alias
-                        && output.child(0) instanceof CombineCombinator,
-                        "Partial aggregation requires an aliased combine aggregate");
+                        && (output.child(0) instanceof CombineCombinator
+                                || output.child(0) instanceof UnionCombinator),
+                        "Partial aggregation requires an aliased combine or union aggregate");
                 hasState = true;
             }
         }

@@ -1272,6 +1272,7 @@ public class PhysicalPlanTranslator extends DefaultPlanVisitor<PlanFragment, Pla
         // An aggregate state can feed a join directly, with no PhysicalDistribute above the aggregate.
         if (aggregate.getAggregateParam().producesAggState) {
             aggregationNode.setUseStreamingPreagg(aggregate.isMaybeUsingStream());
+            aggregationNode.setOutputAggState();
         }
 
         // in pipeline engine, we use parallel scan by default, but it broke the rule of data distribution
@@ -1331,7 +1332,8 @@ public class PhysicalPlanTranslator extends DefaultPlanVisitor<PlanFragment, Pla
         }
         updateLegacyPlanIdToPhysicalPlan(inputPlanFragment.getPlanRoot(), aggregate);
 
-        if (ConnectContext.get().getSessionVariable().getEnableQueryCache()) {
+        if (!aggregate.getAggregateParam().producesAggState
+                && ConnectContext.get().getSessionVariable().getEnableQueryCache()) {
             setQueryCacheCandidate(aggregate, aggregationNode);
         }
 

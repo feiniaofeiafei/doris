@@ -82,7 +82,8 @@ public:
                                       Arena& arena);
 
     Status streaming_agg_serialize_to_column(Block* block, MutableColumnPtr& dst,
-                                             const size_t num_rows, Arena& arena);
+                                             const size_t num_rows, Arena& arena,
+                                             bool output_agg_state = false);
 
     // Each start marks a nonempty contiguous run of rows for the same group.
     Status streaming_agg_serialize_runs(Block* block, const IColumn::Selector& starts,

@@ -1692,6 +1692,8 @@ struct TAggregationNode {
   8: optional bool is_first_phase
   9: optional bool is_colocate
   10: optional TSortInfo agg_sort_info_by_group_key
+  // Standalone streaming aggregation emits typed AGG_STATE values for downstream operators.
+  11: optional bool output_agg_state
 }
 
 struct TBucketedAggregationNode {

@@ -24,9 +24,11 @@
 #include <string>
 #include <utility>
 
+#include "agent/be_exec_version_manager.h"
 #include "common/exception.h"
 #include "core/column/column_decimal.h"
 #include "core/column/column_nullable.h"
+#include "core/data_type/data_type_agg_state.h"
 #include "core/data_type/data_type_bitmap.h"
 #include "core/data_type/data_type_decimal.h"
 #include "core/data_type/data_type_nullable.h"
@@ -41,6 +43,7 @@
 #include "exec/operator/operator_helper.h"
 #include "exec/operator/streaming_agg_memory_limit.h"
 #include "exec/operator/streaming_aggregation_operator.h"
+#include "exprs/aggregate/aggregate_function_state_union.h"
 #include "runtime/workload_management/io_context.h"
 #include "runtime/workload_management/memory_context.h"
 #include "testutil/column_helper.h"
@@ -304,6 +307,117 @@ TEST_F(StreamingAggOperatorTest, CompactByteKeyGroupsAtCardinalityBoundary) {
         }
     }
 }
+
+class StreamingAggUnionOutputTest : public StreamingAggOperatorTest,
+                                    public testing::WithParamInterface<bool> {};
+
+TEST_P(StreamingAggUnionOutputTest, union_states) {
+    auto key_type = std::make_shared<DataTypeInt64>();
+    auto double_type = std::make_shared<DataTypeFloat64>();
+    const auto version = BeExecVersionManager::get_newest_version();
+    std::vector<std::shared_ptr<DataTypeAggState>> state_types {
+            std::make_shared<DataTypeAggState>(DataTypes {key_type}, false, "sum", version, key_type),
+            std::make_shared<DataTypeAggState>(DataTypes {double_type, double_type}, false,
+                                               "avg_weighted", version, double_type)};
+
+    op->_pool = &pool;
+    op->_needs_finalize = false;
+    op->_output_agg_state = GetParam();
+    ASSERT_TRUE(op->set_child(child_op));
+    op->_probe_expr_ctxs = MockSlotRef::create_mock_contexts(0, key_type);
+    for (size_t i = 0; i < state_types.size(); ++i) {
+        const auto& type = state_types[i];
+        auto* evaluator = pool.add(new MockAggFnEvaluator(false, false));
+        evaluator->_function =
+                AggregateStateUnion::create(type->get_nested_function(), {type}, type);
+        evaluator->_data_type = type;
+        evaluator->_input_exprs_ctxs = MockSlotRef::create_mock_contexts(i + 1, type);
+        op->_aggregate_evaluators.push_back(evaluator);
+    }
+    ASSERT_TRUE(op->prepare(state.get()).ok());
+
+    auto local = std::make_unique<MockStreamingAggLocalState>(state.get(), op.get());
+    LocalStateInfo info {.parent_profile = &profile,
+                         .scan_ranges = {},
+                         .shared_state = nullptr,
+                         .shared_state_map = {},
+                         .task_idx = 0};
+    ASSERT_TRUE(local->init(state.get(), info).ok());
+    local_state = local.get();
+    state->resize_op_id_to_local_state(-100);
+    state->emplace_local_state(op->operator_id(), std::move(local));
+    ASSERT_TRUE(local_state->open(state.get()).ok());
+
+    Arena arena;
+    auto make_input = [&] {
+        auto values = ColumnHelper::create_column_with_name<DataTypeInt64>({10, 20});
+        auto weighted_values = ColumnHelper::create_column_with_name<DataTypeFloat64>({10, 20});
+        auto weights = ColumnHelper::create_column_with_name<DataTypeFloat64>({1, 3});
+        const IColumn* sum_columns[] = {values.column.get()};
+        const IColumn* weighted_columns[] = {weighted_values.column.get(), weights.column.get()};
+        auto sums = state_types[0]->create_column();
+        auto weighted = state_types[1]->create_column();
+        state_types[0]->get_nested_function()->streaming_agg_serialize_to_column(sum_columns, sums,
+                                                                                 2, arena);
+        state_types[1]->get_nested_function()->streaming_agg_serialize_to_column(
+                weighted_columns, weighted, 2, arena);
+        return Block {ColumnHelper::create_column_with_name<DataTypeInt64>({7, 7}),
+                      ColumnWithTypeAndName(std::move(sums), state_types[0], "sum_state"),
+                      ColumnWithTypeAndName(std::move(weighted), state_types[1], "weighted_state")};
+    };
+
+    auto check_output = [&](const Block& block, std::vector<int64_t> sums,
+                            std::vector<double> weighted) {
+        ASSERT_EQ(block.rows(), sums.size());
+        for (size_t i = 0; i < state_types.size(); ++i) {
+            const auto& output = block.get_by_position(i + 1);
+            const auto& type = state_types[i];
+            const auto& nested = type->get_nested_function();
+            EXPECT_EQ(output.type->get_primitive_type(), GetParam() ? TYPE_AGG_STATE : TYPE_STRING);
+            auto result = nested->get_return_type()->create_column();
+            auto* tmp = arena.aligned_alloc(nested->size_of_data(), nested->align_of_data());
+            for (size_t row = 0; row < block.rows(); ++row) {
+                nested->create(tmp);
+                if (GetParam()) {
+                    nested->deserialize_from_column_row(tmp, *output.column, row, arena);
+                } else {
+                    op->_aggregate_evaluators[i]->deserialize_and_merge_from_column_range(
+                            tmp, *output.column, row, row, arena);
+                }
+                nested->insert_result_into(tmp, *result);
+                nested->destroy(tmp);
+            }
+            if (i == 0) {
+                const auto& data = assert_cast<const ColumnInt64&>(*result).get_data();
+                EXPECT_EQ(std::vector<int64_t>(data.begin(), data.end()), sums);
+            } else {
+                const auto& data = assert_cast<const ColumnFloat64&>(*result).get_data();
+                EXPECT_EQ(std::vector<double>(data.begin(), data.end()), weighted);
+            }
+        }
+    };
+
+    auto input = make_input();
+    ASSERT_TRUE(op->push(state.get(), &input, false).ok());
+    ASSERT_EQ(local_state->_get_hash_table_size(), 1);
+
+    local_state->should_not_do_pre_agg = true;
+    auto passthrough = make_input();
+    ASSERT_TRUE(op->push(state.get(), &passthrough, true).ok());
+    Block output;
+    bool eos = false;
+    ASSERT_TRUE(op->pull(state.get(), &output, &eos).ok());
+    ASSERT_FALSE(eos);
+    check_output(output, {10, 20}, {10, 20});
+
+    output.clear_column_data();
+    ASSERT_TRUE(op->pull(state.get(), &output, &eos).ok());
+    ASSERT_TRUE(eos);
+    check_output(output, {30}, {17.5});
+    EXPECT_TRUE(local_state->close(state.get()).ok());
+}
+
+INSTANTIATE_TEST_SUITE_P(LegacyAndTyped, StreamingAggUnionOutputTest, testing::Bool());
 
 TEST(StreamingAggMemoryLimitTest, budget_floor_and_fixed_limit) {
     constexpr int64_t MB = 1024 * 1024;

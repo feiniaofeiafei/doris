@@ -58,6 +58,9 @@ private:
     void _refresh_limit_heap(size_t i, ColumnRawPtrs& key_columns);
 
     Status _pre_agg_with_serialized_key(doris::Block* in_block, doris::Block* out_block);
+    DataTypePtr _agg_output_type(size_t index) const;
+    MutableColumnPtr _create_agg_output_column(size_t index, const DataTypePtr& type) const;
+
     bool _should_expand_preagg_hash_tables();
 
     MOCK_FUNCTION bool _should_not_do_pre_agg(size_t rows);
@@ -260,6 +263,7 @@ private:
     TupleId _output_tuple_id;
     TupleDescriptor* _output_tuple_desc = nullptr;
     bool _needs_finalize;
+    bool _output_agg_state = false;
     const bool _is_first_phase;
     size_t _align_aggregate_states = 1;
     /// The offset to the n-th aggregate function in a row of aggregate functions.

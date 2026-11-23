@@ -65,6 +65,7 @@ public class AggregationNode extends PlanNode {
 
     // If true, use streaming preaggregation algorithm. Not valid if this is a merge agg.
     private boolean useStreamingPreagg;
+    private boolean outputAggState;
 
     private SortInfo sortByGroupKey;
 
@@ -97,6 +98,10 @@ public class AggregationNode extends PlanNode {
     // Used by new optimizer
     public void setUseStreamingPreagg(boolean useStreamingPreagg) {
         this.useStreamingPreagg = useStreamingPreagg;
+    }
+
+    public void setOutputAggState() {
+        outputAggState = true;
     }
 
     private void updateplanNodeName() {
@@ -144,6 +149,9 @@ public class AggregationNode extends PlanNode {
                 aggInfo.getOutputTupleId().asInt(), needsFinalize);
         msg.agg_node.setAggSortInfos(aggSortInfos);
         msg.agg_node.setUseStreamingPreaggregation(useStreamingPreagg);
+        if (outputAggState) {
+            msg.agg_node.setOutputAggState(true);
+        }
         msg.agg_node.setIsFirstPhase(aggInfo.isFirstPhase());
         msg.agg_node.setIsColocate(isColocate);
         if (sortByGroupKey != null) {

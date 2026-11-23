@@ -27,6 +27,8 @@ import org.apache.doris.nereids.trees.expressions.StatementScopeIdGenerator;
 import org.apache.doris.nereids.trees.expressions.functions.agg.AggregateParam;
 import org.apache.doris.nereids.trees.expressions.functions.agg.Sum;
 import org.apache.doris.nereids.trees.expressions.functions.combinator.CombineCombinator;
+import org.apache.doris.nereids.trees.expressions.functions.combinator.StateCombinator;
+import org.apache.doris.nereids.trees.expressions.functions.combinator.UnionCombinator;
 import org.apache.doris.nereids.trees.expressions.literal.DecimalV3Literal;
 import org.apache.doris.nereids.trees.expressions.literal.IntegerLiteral;
 import org.apache.doris.nereids.trees.plans.AggMode;
@@ -94,6 +96,42 @@ class LogicalPartialAggregateTest {
         Assertions.assertFalse(aggregation.isNeedsFinalize());
         TAggregationNode thrift = aggregation.treeToThrift().getNodes().get(0).agg_node;
         Assertions.assertTrue(thrift.use_streaming_preaggregation);
+        Assertions.assertTrue(thrift.isSetOutputAggState());
+        Assertions.assertTrue(thrift.isOutputAggState());
         Assertions.assertEquals(stateType.toCatalogDataType(), fragment.getOutputExprs().get(1).getType());
+    }
+
+    @Test
+    void implementsUnionWithTypedStateOutput() {
+        ConnectContext context = MemoTestUtils.createConnectContext();
+        IntegerLiteral value = new IntegerLiteral(10);
+        Sum sum = new Sum(value);
+        StateCombinator state = new StateCombinator(ImmutableList.of(value), sum);
+        LogicalOneRowRelation input = new LogicalOneRowRelation(StatementScopeIdGenerator.newRelationId(),
+                ImmutableList.of(new Alias(new IntegerLiteral(1), "id"), new Alias(state, "input_state")));
+        Slot key = input.getOutput().get(0);
+        Slot inputState = input.getOutput().get(1);
+        UnionCombinator union = new UnionCombinator(ImmutableList.of(inputState), sum);
+        Alias output = new Alias(union, "merged_state");
+        LogicalPartialAggregate<LogicalOneRowRelation> logical = new LogicalPartialAggregate<>(
+                ImmutableList.of(key), ImmutableList.of(key, output), input);
+
+        PlanChecker checker = PlanChecker.from(context, logical).implement();
+        PhysicalHashAggregate<?> physical = Assertions.assertInstanceOf(
+                PhysicalHashAggregate.class, checker.getPhysicalPlan());
+        PhysicalOneRowRelation physicalInput = Assertions.assertInstanceOf(
+                PhysicalOneRowRelation.class, physical.child());
+        PlanFragment fragment = new PhysicalPlanTranslator(
+                new PlanTranslatorContext(checker.getCascadesContext())).translatePlan(physical.withChildren(
+                        ImmutableList.of(physicalInput.withPhysicalPropertiesAndStats(PhysicalProperties.GATHER,
+                                input.getStats()))));
+        AggregationNode aggregation = Assertions.assertInstanceOf(AggregationNode.class, fragment.getPlanRoot());
+        Assertions.assertFalse(aggregation.isNeedsFinalize());
+        TAggregationNode thrift = aggregation.treeToThrift().getNodes().get(0).getAggNode();
+        Assertions.assertTrue(thrift.isUseStreamingPreaggregation());
+        Assertions.assertTrue(thrift.isSetOutputAggState());
+        Assertions.assertTrue(thrift.isOutputAggState());
+        Assertions.assertEquals(inputState.getDataType().toCatalogDataType(),
+                fragment.getOutputExprs().get(1).getType());
     }
 }
