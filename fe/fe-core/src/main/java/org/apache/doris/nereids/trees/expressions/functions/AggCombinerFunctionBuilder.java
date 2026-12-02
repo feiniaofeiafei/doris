@@ -28,12 +28,14 @@ import org.apache.doris.nereids.trees.expressions.functions.combinator.ForEachCo
 import org.apache.doris.nereids.trees.expressions.functions.combinator.MergeCombinator;
 import org.apache.doris.nereids.trees.expressions.functions.combinator.StateCombinator;
 import org.apache.doris.nereids.trees.expressions.functions.combinator.UnionCombinator;
+import org.apache.doris.nereids.trees.expressions.functions.combinator.WeightedStateCombinator;
 import org.apache.doris.nereids.types.AggStateType;
 import org.apache.doris.nereids.types.ArrayType;
 import org.apache.doris.nereids.types.DataType;
 import org.apache.doris.nereids.types.DataTypeUtils;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
@@ -46,6 +48,8 @@ public class AggCombinerFunctionBuilder extends FunctionBuilder {
     public static final String MERGE = "merge";
     public static final String FINALIZE = "finalize";
     public static final String UNION = "union";
+    public static final String WEIGHTED_MERGE = "weighted_merge";
+    public static final String WEIGHTED_UNION = "weighted_union";
     public static final String COMBINE = "combine";
     public static final String FOREACH = "foreach";
 
@@ -53,6 +57,8 @@ public class AggCombinerFunctionBuilder extends FunctionBuilder {
     public static final String MERGE_SUFFIX = COMBINATOR_LINKER + MERGE;
     public static final String FINALIZE_SUFFIX = COMBINATOR_LINKER + FINALIZE;
     public static final String UNION_SUFFIX = COMBINATOR_LINKER + UNION;
+    public static final String WEIGHTED_MERGE_SUFFIX = COMBINATOR_LINKER + WEIGHTED_MERGE;
+    public static final String WEIGHTED_UNION_SUFFIX = COMBINATOR_LINKER + WEIGHTED_UNION;
     public static final String COMBINE_SUFFIX = COMBINATOR_LINKER + COMBINE;
     public static final String FOREACH_SUFFIX = COMBINATOR_LINKER + FOREACH;
 
@@ -86,7 +92,7 @@ public class AggCombinerFunctionBuilder extends FunctionBuilder {
         } else if (combinatorSuffix.equalsIgnoreCase(STATE) || combinatorSuffix.equalsIgnoreCase(FOREACH)) {
             return nestedBuilder.canApply(arguments);
         } else {
-            if (arguments.size() != 1) {
+            if (arguments.size() != (isWeighted() ? 2 : 1) || !(arguments.get(0) instanceof Expression)) {
                 return false;
             }
             Expression argument = (Expression) arguments.get(0);
@@ -96,6 +102,10 @@ public class AggCombinerFunctionBuilder extends FunctionBuilder {
 
             return nestedBuilder.canApply(DataTypeUtils.getMockedExpressions((AggStateType) argument.getDataType()));
         }
+    }
+
+    private boolean isWeighted() {
+        return WEIGHTED_UNION.equalsIgnoreCase(combinatorSuffix) || WEIGHTED_MERGE.equalsIgnoreCase(combinatorSuffix);
     }
 
     private AggregateFunction buildState(String nestedName, List<? extends Object> arguments) {
@@ -153,7 +163,7 @@ public class AggCombinerFunctionBuilder extends FunctionBuilder {
 
     @Override
     public Pair<BoundFunction, AggregateFunction> build(String name, List<?> arguments) {
-        String nestedName = getNestedName(name);
+        String nestedName = getNestedName(name, arguments.size());
         if (combinatorSuffix.equalsIgnoreCase(STATE)) {
             AggregateFunction nestedFunction = buildState(nestedName, arguments);
             return Pair.of(StateCombinator.create(nestedFunction), nestedFunction);
@@ -169,6 +179,10 @@ public class AggCombinerFunctionBuilder extends FunctionBuilder {
         } else if (combinatorSuffix.equalsIgnoreCase(UNION)) {
             AggregateFunction nestedFunction = buildFromState(nestedName, arguments);
             return Pair.of(new UnionCombinator((List<Expression>) arguments, nestedFunction), nestedFunction);
+        } else if (isWeighted()) {
+            AggregateFunction nestedFunction = buildFromState(nestedName, arguments.subList(0, 1));
+            return Pair.of(new WeightedStateCombinator((List<Expression>) arguments, nestedFunction,
+                    WEIGHTED_UNION.equalsIgnoreCase(combinatorSuffix)), nestedFunction);
         } else if (combinatorSuffix.equalsIgnoreCase(FOREACH)) {
             AggregateFunction nestedFunction = buildForEach(nestedName, arguments);
             return Pair.of(new ForEachCombinator((List<Expression>) arguments, nestedFunction), nestedFunction);
@@ -182,16 +196,33 @@ public class AggCombinerFunctionBuilder extends FunctionBuilder {
     }
 
     public static boolean isAggStateCombinator(String name) {
-        return name.toLowerCase().endsWith(STATE_SUFFIX) || name.toLowerCase().endsWith(MERGE_SUFFIX)
-                || name.toLowerCase().endsWith(UNION_SUFFIX) || name.toLowerCase().endsWith(COMBINE_SUFFIX)
-                || name.toLowerCase().endsWith(FOREACH_SUFFIX) || name.toLowerCase().endsWith(FINALIZE_SUFFIX);
+        String lowerName = name.toLowerCase(Locale.ROOT);
+        return lowerName.endsWith(STATE_SUFFIX) || lowerName.endsWith(MERGE_SUFFIX)
+                || lowerName.endsWith(UNION_SUFFIX) || lowerName.endsWith(COMBINE_SUFFIX)
+                || lowerName.endsWith(FOREACH_SUFFIX) || lowerName.endsWith(FINALIZE_SUFFIX);
     }
 
     public static String getNestedName(String name) {
-        return name.substring(0, name.length() - getCombinatorSuffix(name).length() - 1);
+        return getNestedName(name, 1);
     }
 
-    public static String getCombinatorSuffix(String name) {
+    public static String getNestedName(String name, int arity) {
+        return name.substring(0, name.length() - getCombinatorSuffix(name, arity).length() - 1);
+    }
+
+    /** Resolve a combinator suffix, including the two-argument weighted overloads. */
+    public static String getCombinatorSuffix(String name, int arity) {
+        // avg_weighted_merge(state) is the existing MERGE of AVG_WEIGHTED.
+        // avg_weighted_merge(state, weight) applies the new combinator to AVG instead.
+        if (arity == 2) {
+            String lowerName = name.toLowerCase(Locale.ROOT);
+            if (lowerName.endsWith(WEIGHTED_UNION_SUFFIX)) {
+                return WEIGHTED_UNION;
+            }
+            if (lowerName.endsWith(WEIGHTED_MERGE_SUFFIX)) {
+                return WEIGHTED_MERGE;
+            }
+        }
         if (!name.contains(COMBINATOR_LINKER)) {
             throw new IllegalStateException(name + " call getCombinatorSuffix must contains " + COMBINATOR_LINKER);
         }

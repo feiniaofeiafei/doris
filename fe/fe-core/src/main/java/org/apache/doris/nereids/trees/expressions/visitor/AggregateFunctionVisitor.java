@@ -108,6 +108,7 @@ import org.apache.doris.nereids.trees.expressions.functions.combinator.CombineCo
 import org.apache.doris.nereids.trees.expressions.functions.combinator.ForEachCombinator;
 import org.apache.doris.nereids.trees.expressions.functions.combinator.MergeCombinator;
 import org.apache.doris.nereids.trees.expressions.functions.combinator.UnionCombinator;
+import org.apache.doris.nereids.trees.expressions.functions.combinator.WeightedStateCombinator;
 import org.apache.doris.nereids.trees.expressions.functions.udf.JavaUdaf;
 import org.apache.doris.nereids.trees.expressions.functions.udf.PythonUdaf;
 
@@ -469,6 +470,10 @@ public interface AggregateFunctionVisitor<R, C> {
     }
 
     default R visitUnionCombinator(UnionCombinator combinator, C context) {
+        return visitAggregateFunction(combinator, context);
+    }
+
+    default R visitWeightedStateCombinator(WeightedStateCombinator combinator, C context) {
         return visitAggregateFunction(combinator, context);
     }
 

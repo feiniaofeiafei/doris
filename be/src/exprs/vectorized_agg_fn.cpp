@@ -45,6 +45,7 @@
 #include "exprs/aggregate/aggregate_function_state_combine.h"
 #include "exprs/aggregate/aggregate_function_state_merge.h"
 #include "exprs/aggregate/aggregate_function_state_union.h"
+#include "exprs/aggregate/aggregate_function_state_weighted.h"
 #include "exprs/vexpr.h"
 #include "exprs/vexpr_context.h"
 #include "util/defer_op.h"
@@ -210,6 +211,36 @@ Status AggFnEvaluator::prepare(RuntimeState* state, const RowDescriptor& desc,
             }
             _function = AggregateStateCombine::create(state_type->get_nested_function(),
                                                       argument_types, _data_type);
+        } else if (const bool weighted_union =
+                           _fn.name.function_name.ends_with(AGG_WEIGHTED_UNION_SUFFIX);
+                   argument_types.size() == 2 &&
+                   (weighted_union ||
+                    _fn.name.function_name.ends_with(AGG_WEIGHTED_MERGE_SUFFIX))) {
+            if (remove_nullable(argument_types[0])->get_primitive_type() != TYPE_AGG_STATE ||
+                remove_nullable(argument_types[1])->get_primitive_type() != TYPE_BIGINT) {
+                return Status::InvalidArgument("{} expects (AGG_STATE, BIGINT)",
+                                               _fn.name.function_name);
+            }
+            const auto* state_type =
+                    assert_cast<const DataTypeAggState*>(remove_nullable(argument_types[0]).get());
+            const auto suffix =
+                    weighted_union ? AGG_WEIGHTED_UNION_SUFFIX : AGG_WEIGHTED_MERGE_SUFFIX;
+            if (fmt::format("{}{}", state_type->get_function_name(), suffix) !=
+                _fn.name.function_name) {
+                return Status::InvalidArgument("{} does not match state type {}",
+                                               _fn.name.function_name, state_type->get_name());
+            }
+            auto nested = state_type->get_nested_function();
+            const auto expected_type =
+                    weighted_union ? remove_nullable(argument_types[0]) : nested->get_return_type();
+            if (!expected_type->equals(*_data_type)) {
+                return Status::InternalError("{} expects return type {}, got {}",
+                                             _fn.name.function_name, expected_type->get_name(),
+                                             _data_type->get_name());
+            }
+            _function = std::make_shared<AggregateStateWeighted>(
+                    std::move(nested), argument_types, _data_type,
+                    state_type->get_serialized_type(), weighted_union);
         } else {
             if (argument_types.size() != 1) {
                 return Status::InternalError("Agg state Function must input 1 argument but get {}",

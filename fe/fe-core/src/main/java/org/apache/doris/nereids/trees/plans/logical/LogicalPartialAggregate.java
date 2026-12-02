@@ -25,6 +25,7 @@ import org.apache.doris.nereids.trees.expressions.NamedExpression;
 import org.apache.doris.nereids.trees.expressions.Slot;
 import org.apache.doris.nereids.trees.expressions.functions.combinator.CombineCombinator;
 import org.apache.doris.nereids.trees.expressions.functions.combinator.UnionCombinator;
+import org.apache.doris.nereids.trees.expressions.functions.combinator.WeightedStateCombinator;
 import org.apache.doris.nereids.trees.plans.AbstractPlan;
 import org.apache.doris.nereids.trees.plans.BlockFuncDepsPropagation;
 import org.apache.doris.nereids.trees.plans.Plan;
@@ -67,8 +68,10 @@ public class LogicalPartialAggregate<CHILD_TYPE extends Plan> extends LogicalUna
             } else {
                 Preconditions.checkArgument(output instanceof Alias
                         && (output.child(0) instanceof CombineCombinator
-                                || output.child(0) instanceof UnionCombinator),
-                        "Partial aggregation requires an aliased combine or union aggregate");
+                                || output.child(0) instanceof UnionCombinator
+                                || (output.child(0) instanceof WeightedStateCombinator
+                                        && ((WeightedStateCombinator) output.child(0)).returnsState())),
+                        "Partial aggregation requires an aliased state-producing aggregate");
                 hasState = true;
             }
         }

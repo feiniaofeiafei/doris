@@ -96,6 +96,7 @@ import org.apache.doris.nereids.trees.expressions.functions.combinator.ForEachCo
 import org.apache.doris.nereids.trees.expressions.functions.combinator.MergeCombinator;
 import org.apache.doris.nereids.trees.expressions.functions.combinator.StateCombinator;
 import org.apache.doris.nereids.trees.expressions.functions.combinator.UnionCombinator;
+import org.apache.doris.nereids.trees.expressions.functions.combinator.WeightedStateCombinator;
 import org.apache.doris.nereids.trees.expressions.functions.generator.TableGeneratingFunction;
 import org.apache.doris.nereids.trees.expressions.functions.scalar.ArrayMap;
 import org.apache.doris.nereids.trees.expressions.functions.scalar.ArraySort;
@@ -917,6 +918,11 @@ public class ExpressionTranslator extends DefaultExpressionVisitor<Expr, PlanTra
 
     @Override
     public Expr visitMergeCombinator(MergeCombinator combinator, PlanTranslatorContext context) {
+        return translateAggregateStateCombinator(combinator);
+    }
+
+    @Override
+    public Expr visitWeightedStateCombinator(WeightedStateCombinator combinator, PlanTranslatorContext context) {
         return translateAggregateStateCombinator(combinator);
     }
 

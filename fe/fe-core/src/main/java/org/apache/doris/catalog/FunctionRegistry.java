@@ -134,9 +134,13 @@ public class FunctionRegistry {
                 || !CollectionUtils.isEmpty(name2BuiltinBuilders.get(name))) {
             return false;
         }
-        List<FunctionBuilder> nestedBuilders = name2BuiltinBuilders.get(
-                AggCombinerFunctionBuilder.getNestedName(name).toLowerCase());
-        return !CollectionUtils.isEmpty(nestedBuilders) && containsAggregateFunction(nestedBuilders);
+        return hasBuiltinAggregate(AggCombinerFunctionBuilder.getNestedName(name))
+                || hasBuiltinAggregate(AggCombinerFunctionBuilder.getNestedName(name, 2));
+    }
+
+    private boolean hasBuiltinAggregate(String name) {
+        List<FunctionBuilder> builders = name2BuiltinBuilders.get(name);
+        return !CollectionUtils.isEmpty(builders) && containsAggregateFunction(builders);
     }
 
     private boolean containsAggregateFunction(List<FunctionBuilder> functionBuilders) {
@@ -252,8 +256,8 @@ public class FunctionRegistry {
         // search internal function only if dbName is empty
         functionBuilders = name2BuiltinBuilders.get(name.toLowerCase());
         if (CollectionUtils.isEmpty(functionBuilders) && AggCombinerFunctionBuilder.isAggStateCombinator(name)) {
-            String nestedName = AggCombinerFunctionBuilder.getNestedName(name);
-            String combinatorSuffix = AggCombinerFunctionBuilder.getCombinatorSuffix(name);
+            String nestedName = AggCombinerFunctionBuilder.getNestedName(name, arguments.size());
+            String combinatorSuffix = AggCombinerFunctionBuilder.getCombinatorSuffix(name, arguments.size());
             functionBuilders = name2BuiltinBuilders.get(nestedName.toLowerCase());
             if (functionBuilders != null) {
                 List<FunctionBuilder> candidateBuilders = Lists.newArrayListWithCapacity(functionBuilders.size());

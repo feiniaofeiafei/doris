@@ -316,7 +316,8 @@ TEST_P(StreamingAggUnionOutputTest, union_states) {
     auto double_type = std::make_shared<DataTypeFloat64>();
     const auto version = BeExecVersionManager::get_newest_version();
     std::vector<std::shared_ptr<DataTypeAggState>> state_types {
-            std::make_shared<DataTypeAggState>(DataTypes {key_type}, false, "sum", version, key_type),
+            std::make_shared<DataTypeAggState>(DataTypes {key_type}, false, "sum", version,
+                                               key_type),
             std::make_shared<DataTypeAggState>(DataTypes {double_type, double_type}, false,
                                                "avg_weighted", version, double_type)};
 
