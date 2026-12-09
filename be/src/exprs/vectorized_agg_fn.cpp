@@ -213,12 +213,15 @@ Status AggFnEvaluator::prepare(RuntimeState* state, const RowDescriptor& desc,
                                                       argument_types, _data_type);
         } else if (const bool weighted_union =
                            _fn.name.function_name.ends_with(AGG_WEIGHTED_UNION_SUFFIX);
-                   argument_types.size() == 2 &&
+                   argument_types.size() >= 2 &&
                    (weighted_union ||
                     _fn.name.function_name.ends_with(AGG_WEIGHTED_MERGE_SUFFIX))) {
             if (remove_nullable(argument_types[0])->get_primitive_type() != TYPE_AGG_STATE ||
-                remove_nullable(argument_types[1])->get_primitive_type() != TYPE_BIGINT) {
-                return Status::InvalidArgument("{} expects (AGG_STATE, BIGINT)",
+                !std::all_of(argument_types.begin() + 1, argument_types.end(),
+                             [](const auto& type) {
+                                 return remove_nullable(type)->get_primitive_type() == TYPE_BIGINT;
+                             })) {
+                return Status::InvalidArgument("{} expects (AGG_STATE, BIGINT, ...)",
                                                _fn.name.function_name);
             }
             const auto* state_type =

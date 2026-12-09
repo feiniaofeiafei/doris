@@ -40,7 +40,7 @@ import java.util.List;
 /** max agg function. */
 public class Max extends NullableAggregateFunction
         implements UnaryExpression, CustomSignature, SupportWindowAnalytic, RollUpTrait,
-        NullIgnoringAggregateFunction {
+        NullIgnoringAggregateFunction, DuplicateInsensitive {
     public Max(Expression child) {
         this(false, false, child);
     }

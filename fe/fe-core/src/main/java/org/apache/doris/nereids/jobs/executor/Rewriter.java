@@ -189,6 +189,7 @@ import org.apache.doris.nereids.trees.plans.logical.LogicalTopN;
 import org.apache.doris.nereids.trees.plans.logical.LogicalUnion;
 import org.apache.doris.nereids.trees.plans.logical.LogicalWindow;
 import org.apache.doris.nereids.util.MoreFieldsThread;
+import org.apache.doris.qe.SessionVariable;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
@@ -691,6 +692,7 @@ public class Rewriter extends AbstractBatchJobExecutor {
                 ),
                 topic("Experimental partial aggregation",
                         context -> context.getConnectContext().getSessionVariable().enableExperimentalPartialAgg
+                                && !SessionVariable.isEagerAggStateMode(SessionVariable.getEagerAggregationMode())
                                 && context.rewritePlanContainsTypes(LogicalAggregate.class)
                                 && context.rewritePlanContainsTypes(LogicalJoin.class),
                         custom(RuleType.EXPERIMENTAL_PARTIAL_AGG, ExperimentalPartialAggRewrite::new)

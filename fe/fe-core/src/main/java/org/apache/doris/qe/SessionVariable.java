@@ -2581,9 +2581,14 @@ public class SessionVariable implements Serializable, Writable {
     @VarAttrDef.VarAttr(name = DPHYPER_LIMIT, needForward = true)
     public int dphyperLimit = 2600;
 
+    public static final int EAGER_AGG_STATE_ALL_LEVELS = 2;
+    public static final int EAGER_AGG_STATE_COMBINE_ONLY = 3;
+
     @VarAttrDef.VarAttr(name = "eager_aggregation_mode", needForward = true,
             description = "0: Determine eager aggregation by statistics, "
                     + "1: force eager aggregation, "
+                    + "2: use aggregate states at all eligible inner join levels, "
+                    + "3: use aggregate states only at the inputs of the join tree, "
                     + "-1: Prohibit eager aggregation "
     )
     private int eagerAggregationMode = 0;
@@ -2622,6 +2627,10 @@ public class SessionVariable implements Serializable, Writable {
 
     public void setEagerAggregationMode(int mode) {
         this.eagerAggregationMode = mode;
+    }
+
+    public static boolean isEagerAggStateMode(int mode) {
+        return mode == EAGER_AGG_STATE_ALL_LEVELS || mode == EAGER_AGG_STATE_COMBINE_ONLY;
     }
 
     public void setForceEagerAggHint(String forceEagerAggHint) throws DdlException {

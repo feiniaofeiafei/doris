@@ -40,7 +40,7 @@ import java.util.List;
 /** min agg function. */
 public class Min extends NullableAggregateFunction
         implements UnaryExpression, CustomSignature, SupportWindowAnalytic, RollUpTrait,
-        NullIgnoringAggregateFunction {
+        NullIgnoringAggregateFunction, DuplicateInsensitive {
 
     public Min(Expression child) {
         this(false, false, child);

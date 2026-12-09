@@ -83,13 +83,14 @@ public class PushDownAggregation extends DefaultPlanRewriter<JobContext> impleme
         int mode = SessionVariable.getEagerAggregationMode();
         if (mode < 0) {
             return plan;
-        } else {
-            Plan result = plan.accept(this, jobContext);
-            if (SessionVariable.isFeDebug()) {
-                result = new AdjustNullable(true).rewriteRoot(result, null);
-            }
-            return result;
         }
+        Plan result = SessionVariable.isEagerAggStateMode(mode)
+                ? plan.accept(new AggStatePushDown(mode == SessionVariable.EAGER_AGG_STATE_ALL_LEVELS), null)
+                : plan.accept(this, jobContext);
+        if (SessionVariable.isFeDebug()) {
+            result = new AdjustNullable(true).rewriteRoot(result, null);
+        }
+        return result;
     }
 
     @Override

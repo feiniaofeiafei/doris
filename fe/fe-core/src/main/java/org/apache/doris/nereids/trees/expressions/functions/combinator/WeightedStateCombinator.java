@@ -33,14 +33,14 @@ import com.google.common.collect.ImmutableList;
 
 import java.util.List;
 
-/** Merges the input state with an integer multiplicity and optionally returns a state. */
+/** Merges the input state with one or more integer multiplicities and optionally returns a state. */
 public class WeightedStateCombinator extends AggregateFunction
         implements ExplicitlyCastableSignature, ComputeNullable, Combinator {
     private final AggregateFunction nested;
     private final AggStateType stateType;
     private final boolean returnsState;
 
-    /** Bind a state and its multiplicity to the aggregate that produced the state. */
+    /** Bind a state and its weights to the aggregate that produced the state. */
     public WeightedStateCombinator(List<Expression> arguments, AggregateFunction nested, boolean returnsState) {
         super(nested.getName() + (returnsState ? AggCombinerFunctionBuilder.WEIGHTED_UNION_SUFFIX
                 : AggCombinerFunctionBuilder.WEIGHTED_MERGE_SUFFIX), arguments);
@@ -66,7 +66,7 @@ public class WeightedStateCombinator extends AggregateFunction
 
     @Override
     public List<FunctionSignature> getSignatures() {
-        return ImmutableList.of(FunctionSignature.ret(getDataType()).args(stateType, BigIntType.INSTANCE));
+        return ImmutableList.of(FunctionSignature.ret(getDataType()).varArgs(stateType, BigIntType.INSTANCE));
     }
 
     @Override
@@ -94,9 +94,11 @@ public class WeightedStateCombinator extends AggregateFunction
 
     @Override
     public void checkLegalityBeforeTypeCoercion() {
-        DataType weightType = getArgument(1).getDataType();
-        if (!weightType.isIntegralType() && !weightType.isNullType()) {
-            throw new AnalysisException(getName() + " requires an integer weight, but got " + weightType.toSql());
+        for (int i = 1; i < arity(); i++) {
+            DataType weightType = getArgument(i).getDataType();
+            if (!weightType.isIntegralType() && !weightType.isNullType()) {
+                throw new AnalysisException(getName() + " requires an integer weight, but got " + weightType.toSql());
+            }
         }
         if (getArgument(0) instanceof StateCombinator || getArgument(0) instanceof CombineCombinator) {
             nested.checkLegalityBeforeTypeCoercion();

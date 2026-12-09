@@ -89,6 +89,50 @@ TEST(AggregateStateWeightedTest, FixedLengthStateInEveryExecutionPath) {
     EXPECT_THROW(merge.add(place, negative_input, 0, arena), Exception);
 }
 
+TEST(AggregateStateWeightedTest, MultipleFactorsForMergeAndUnion) {
+    auto bigint = std::make_shared<DataTypeInt64>();
+    auto type = std::make_shared<DataTypeAggState>(
+            DataTypes {bigint}, false, "sum", BeExecVersionManager::get_newest_version(), bigint);
+    auto nested = type->get_nested_function();
+    auto values = ColumnHelper::create_column<DataTypeInt64>({2, 3, 7, 13, 17, 0});
+    constexpr Int64 large = Int64 {1} << 40;
+    auto a = ColumnHelper::create_column<DataTypeInt64>({3, 1, 1, large, 2, large});
+    auto b = ColumnHelper::create_column<DataTypeInt64>({5, 1, 2, large, 1, large});
+    auto c = ColumnHelper::create_nullable_column<DataTypeInt64>({7, 1, 1, 0, 4, 1},
+                                                                 {0, 0, 0, 0, 1, 0});
+    Arena arena;
+    auto states = type->create_column();
+    const IColumn* input[] = {values.get()};
+    nested->streaming_agg_serialize_to_column(input, states, values->size(), arena);
+    const IColumn* columns[] = {states.get(), a.get(), b.get(), c.get()};
+    DataTypes arguments {type, bigint, bigint, make_nullable(bigint)};
+    AggregateStateWeighted merge(nested, arguments, nested->get_return_type(),
+                                 type->get_serialized_type(), false);
+    AggregateStateWeighted state_union(nested, arguments, type, type->get_serialized_type(), true);
+    AggregateStateMerge ordinary_merge(nested, {type}, nested->get_return_type());
+    auto* place = arena.aligned_alloc(merge.size_of_data(), merge.align_of_data());
+    merge.create(place);
+    DEFER(merge.destroy(place));
+    merge.check_input_columns_type(columns);
+    merge.add_batch_single_place(values->size(), place, columns, arena);
+    auto results = merge.get_return_type()->create_column();
+    merge.insert_result_into(place, *results);
+    // 2 * 3 * 5 * 7 + 3 + 7 * 2. The last three rows have zero, NULL or a zero state.
+    EXPECT_EQ(results->get_int(0), 227);
+
+    auto partial = type->create_column();
+    state_union.streaming_agg_to_state_column(columns, partial, values->size(), arena);
+    const IColumn* partial_column[] = {partial.get()};
+    merge.reset(place);
+    ordinary_merge.add_batch_single_place(partial->size(), place, partial_column, arena);
+    ordinary_merge.insert_result_into(place, *results);
+    EXPECT_EQ(results->get_int(1), 227);
+
+    auto negative = ColumnHelper::create_nullable_column<DataTypeInt64>({-1}, {0});
+    const IColumn* invalid[] = {states.get(), a.get(), b.get(), negative.get()};
+    EXPECT_THROW(merge.add(place, invalid, 0, arena), Exception);
+}
+
 TEST(AggregateStateWeightedTest, VariableLengthStateMatchesRepeatedInput) {
     auto string = std::make_shared<DataTypeString>();
     auto bigint = std::make_shared<DataTypeInt64>();
@@ -98,13 +142,14 @@ TEST(AggregateStateWeightedTest, VariableLengthStateMatchesRepeatedInput) {
     auto nested = type->get_nested_function();
     auto values = ColumnHelper::create_column<DataTypeString>({std::string(4096, 'a'), "b"});
     auto weights = ColumnHelper::create_column<DataTypeInt64>({5, 2});
+    auto factors = ColumnHelper::create_column<DataTypeInt64>({3, 4});
     Arena arena;
     auto states = type->create_column();
     const IColumn* input[] = {values.get()};
     nested->streaming_agg_serialize_to_column(input, states, values->size(), arena);
-    const IColumn* columns[] = {states.get(), weights.get()};
+    const IColumn* columns[] = {states.get(), weights.get(), factors.get()};
 
-    AggregateStateWeighted merge(nested, {type, bigint}, nested->get_return_type(),
+    AggregateStateWeighted merge(nested, {type, bigint, bigint}, nested->get_return_type(),
                                  type->get_serialized_type(), false);
     auto place = arena.aligned_alloc(merge.size_of_data(), merge.align_of_data());
     auto expected = arena.aligned_alloc(merge.size_of_data(), merge.align_of_data());
@@ -114,7 +159,7 @@ TEST(AggregateStateWeightedTest, VariableLengthStateMatchesRepeatedInput) {
     DEFER(nested->destroy(expected));
     merge.add_batch_single_place(values->size(), place, columns, arena);
     for (size_t row = 0; row < values->size(); ++row) {
-        for (Int64 copy = 0; copy < weights->get_int(row); ++copy) {
+        for (Int64 copy = 0; copy < weights->get_int(row) * factors->get_int(row); ++copy) {
             nested->add(expected, input, row, arena);
         }
     }

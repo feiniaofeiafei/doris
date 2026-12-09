@@ -37,10 +37,7 @@ public:
                            const DataTypePtr& result_type, const DataTypePtr& serialized_type,
                            bool returns_state)
             : AggregateStateUnion(std::move(function), argument_types_, result_type),
-              _input_column_types {argument_types_[0]->is_nullable()
-                                           ? make_nullable(serialized_type)
-                                           : serialized_type,
-                                   argument_types_[1]},
+              _input_column_types(_column_types(argument_types_, serialized_type)),
               _unwrap_state(argument_types_[0]->is_nullable() && !serialized_type->is_nullable()),
               _returns_state(returns_state) {}
 
@@ -56,61 +53,35 @@ public:
 
     void add(AggregateDataPtr __restrict place, const IColumn** columns, ssize_t row,
              Arena& arena) const override {
-        const auto* nullable_weight = check_and_get_column<ColumnNullable>(*columns[1]);
-        if (nullable_weight && nullable_weight->is_null_at(row)) {
-            return;
+        // Check every factor before touching the state. A later zero cancels even a
+        // very large first factor, and a negative weight is invalid in any position.
+        bool skip = columns[0]->is_null_at(row);
+        size_t last = 0;
+        Int64 last_weight = 1;
+        for (size_t i = 1; i < _input_column_types.size(); ++i) {
+            const auto weight = _weight_at(*columns[i], row);
+            if (weight < 0) {
+                throw Exception(ErrorCode::INVALID_ARGUMENT,
+                                "{} requires a nonnegative weight, got {}", get_name(), weight);
+            }
+            skip |= weight == 0;
+            if (weight > 1) {
+                last = i;
+                last_weight = weight;
+            }
         }
-        const auto& weights = nullable_weight ? nullable_weight->get_nested_column() : *columns[1];
-        auto weight = weights.get_int(row);
-        if (weight < 0) {
-            throw Exception(ErrorCode::INVALID_ARGUMENT, "{} requires a nonnegative weight, got {}",
-                            get_name(), weight);
-        }
-        if (weight == 0 || columns[0]->is_null_at(row)) {
+        if (skip) {
             return;
         }
         const auto& states =
                 _unwrap_state ? assert_cast<const ColumnNullable&>(*columns[0]).get_nested_column()
                               : *columns[0];
-        if (weight == 1) {
+        if (last == 0) {
             _function->deserialize_and_merge_from_column_range(place, states, row, row, arena);
             return;
         }
 
-        // Construct powers of two with distinct destination and source storage. For example,
-        // weight 5 merges the original state and a state containing four copies of it.
-        Arena scratch;
-        auto destroy_state = [this](AggregateDataPtr state) { _function->destroy(state); };
-        using State = std::unique_ptr<char, decltype(destroy_state)>;
-        auto create_state = [&](AggregateDataPtr storage) {
-            _function->create(storage);
-            return State(storage, destroy_state);
-        };
-        auto first = create_state(scratch.aligned_alloc(size_of_data(), align_of_data()));
-        auto second = create_state(scratch.aligned_alloc(size_of_data(), align_of_data()));
-        _function->deserialize_from_column_row(first.get(), states, row, arena);
-
-        auto* power = &first;
-        auto* next = &second;
-        for (;;) {
-            if (weight & 1) {
-                _function->merge(place, power->get(), arena);
-            }
-            weight >>= 1;
-            if (weight == 0) {
-                break;
-            }
-            // Use the caller's arena for data that the merged state may retain.
-            _function->merge(next->get(), power->get(), arena);
-            _function->merge(next->get(), power->get(), arena);
-            if (weight > 1) {
-                auto storage = power->get();
-                power->reset();
-                _function->create(storage);
-                power->reset(storage);
-            }
-            std::swap(power, next);
-        }
+        _merge_weighted(place, states, columns, row, last, last_weight, arena);
     }
 
     void add_batch(size_t batch_size, AggregateDataPtr* places, size_t place_offset,
@@ -149,6 +120,67 @@ public:
     }
 
 private:
+    static DataTypes _column_types(DataTypes types, const DataTypePtr& serialized_type) {
+        types[0] = types[0]->is_nullable() ? make_nullable(serialized_type) : serialized_type;
+        return types;
+    }
+
+    static Int64 _weight_at(const IColumn& column, ssize_t row) {
+        if (const auto* nullable = check_and_get_column<ColumnNullable>(column)) {
+            return nullable->is_null_at(row) ? 0 : nullable->get_nested_column().get_int(row);
+        }
+        return column.get_int(row);
+    }
+
+    void _merge_weighted(AggregateDataPtr place, const IColumn& states, const IColumn** columns,
+                         ssize_t row, size_t last, Int64 last_weight, Arena& arena) const {
+        // For factors 3 and 5, build a state with three copies, then merge five copies
+        // of it into the destination. The product of valid BIGINT factors need not fit
+        // in BIGINT, even when the state represents SUM(0).
+        Arena scratch;
+        auto destroy_state = [this](AggregateDataPtr state) { _function->destroy(state); };
+        using State = std::unique_ptr<char, decltype(destroy_state)>;
+        auto prepare = [&](State& state) {
+            auto* storage =
+                    state ? state.get() : scratch.aligned_alloc(size_of_data(), align_of_data());
+            state.reset();
+            _function->create(storage);
+            state.reset(storage);
+            return storage;
+        };
+        State first(nullptr, destroy_state);
+        State second(nullptr, destroy_state);
+        State third(nullptr, destroy_state);
+        auto* power = &first;
+        auto* next = &second;
+        auto* scaled = &third;
+        _function->deserialize_from_column_row(prepare(*power), states, row, arena);
+
+        for (size_t i = 1; i <= last; ++i) {
+            auto weight = i == last ? last_weight : _weight_at(*columns[i], row);
+            if (weight == 1) {
+                continue;
+            }
+            auto* target = i == last ? place : prepare(*scaled);
+            // Binary doubling uses distinct source and destination states. Nested
+            // aggregates can retain allocations, so all merges use the caller's arena.
+            for (;;) {
+                if (weight & 1) {
+                    _function->merge(target, power->get(), arena);
+                }
+                weight >>= 1;
+                if (weight == 0) {
+                    break;
+                }
+                prepare(*next);
+                _function->merge(next->get(), power->get(), arena);
+                _function->merge(next->get(), power->get(), arena);
+                std::swap(power, next);
+            }
+            std::swap(power, scaled);
+        }
+    }
+
     const DataTypes _input_column_types;
     const bool _unwrap_state;
     const bool _returns_state;

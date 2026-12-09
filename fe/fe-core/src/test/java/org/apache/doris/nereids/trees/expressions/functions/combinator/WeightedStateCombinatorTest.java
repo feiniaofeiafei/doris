@@ -74,7 +74,8 @@ class WeightedStateCombinatorTest {
         StateCombinator state = StateCombinator.create(new Avg(value));
         SlotReference nullableState = new SlotReference("state", state.getDataType(), true);
         SlotReference weight = new SlotReference("weight", BigIntType.INSTANCE, true);
-        List<Expression> arguments = ImmutableList.of(nullableState, weight);
+        SlotReference second = new SlotReference("second", BigIntType.INSTANCE, false);
+        List<Expression> arguments = ImmutableList.of(nullableState, weight, second);
         FunctionRegistry registry = new FunctionRegistry();
 
         for (String name : ImmutableList.of("avg_weighted_union", "avg_weighted_merge")) {
@@ -88,11 +89,22 @@ class WeightedStateCombinatorTest {
                     function, new PlanTranslatorContext());
             Assertions.assertEquals(name, call.getFn().getFunctionName().getFunction());
             Assertions.assertEquals(Function.BinaryType.AGG_STATE, call.getFn().getBinaryType());
-            Assertions.assertEquals(2, call.getFn().getArgs().length);
+            Assertions.assertEquals(3, call.getFn().getArgs().length);
             Assertions.assertEquals(state.getDataType().toCatalogDataType(), call.getFn().getArgs()[0]);
             Assertions.assertEquals(BigIntType.INSTANCE.toCatalogDataType(), call.getFn().getArgs()[1]);
+            Assertions.assertEquals(BigIntType.INSTANCE.toCatalogDataType(), call.getFn().getArgs()[2]);
             Assertions.assertEquals(function.getDataType().toCatalogDataType(), call.getFn().getReturnType());
         }
+    }
+
+    @Test
+    void testMultipleWeights() {
+        PlanChecker.from(MemoTestUtils.createConnectContext()).analyze(
+                "select sum_weighted_merge(s, 1, 2, 3) from "
+                        + "(select sum_weighted_union(sum_state(10), 3, cast(null as bigint)) s) t");
+        PlanChecker.from(MemoTestUtils.createConnectContext()).analyze(
+                "select avg_weighted_merge(avg_weighted_state(2.0, 3.0)), "
+                        + "avg_weighted_merge(avg_state(1), 2, 3)");
     }
 
     @Test
@@ -107,6 +119,8 @@ class WeightedStateCombinatorTest {
         for (String sql : ImmutableList.of("select sum_weighted_merge(avg_state(1), 2)",
                 "select sum_weighted_union(sum_state(1))",
                 "select sum_weighted_merge(sum_state(1), 0.5)",
+                "select sum_weighted_merge(sum_state(1), 1, 0.5)",
+                "select sum_weighted_union(sum_state(1), 2, 3, 'bad')",
                 "select sum_weighted_union(distinct sum_state(1), 2)")) {
             Assertions.assertThrows(AnalysisException.class,
                     () -> PlanChecker.from(MemoTestUtils.createConnectContext()).analyze(sql));

@@ -92,7 +92,8 @@ public class AggCombinerFunctionBuilder extends FunctionBuilder {
         } else if (combinatorSuffix.equalsIgnoreCase(STATE) || combinatorSuffix.equalsIgnoreCase(FOREACH)) {
             return nestedBuilder.canApply(arguments);
         } else {
-            if (arguments.size() != (isWeighted() ? 2 : 1) || !(arguments.get(0) instanceof Expression)) {
+            boolean validArity = isWeighted() ? arguments.size() >= 2 : arguments.size() == 1;
+            if (!validArity || !(arguments.get(0) instanceof Expression)) {
                 return false;
             }
             Expression argument = (Expression) arguments.get(0);
@@ -210,11 +211,11 @@ public class AggCombinerFunctionBuilder extends FunctionBuilder {
         return name.substring(0, name.length() - getCombinatorSuffix(name, arity).length() - 1);
     }
 
-    /** Resolve a combinator suffix, including the two-argument weighted overloads. */
+    /** Resolve a combinator suffix, including weighted overloads with one or more factors. */
     public static String getCombinatorSuffix(String name, int arity) {
         // avg_weighted_merge(state) is the existing MERGE of AVG_WEIGHTED.
         // avg_weighted_merge(state, weight) applies the new combinator to AVG instead.
-        if (arity == 2) {
+        if (arity >= 2) {
             String lowerName = name.toLowerCase(Locale.ROOT);
             if (lowerName.endsWith(WEIGHTED_UNION_SUFFIX)) {
                 return WEIGHTED_UNION;
